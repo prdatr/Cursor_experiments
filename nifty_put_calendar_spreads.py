@@ -95,21 +95,25 @@ def fetch_chains(session, symbol):
     return chains
 
 
-def print_table(symbol, chains):
+def print_table(symbol, chains, chosen=None):
     today = date.today()
     spot = chains[0]["spot"]
-    print(f"\n\n                            || {symbol} Spot - {spot:.2f} ||\n\n")
+    title = f"{symbol} Spot - {spot:.2f}"
+    if chosen is not None:
+        title += f" | Strike - {chosen:g}"
+    print(f"\n\n                            || {title} ||\n\n")
     print(
         f"{'Pair':<22} | {'DTE':>7} | {'Put IV':>11} | {'ATM IV':>11} | "
         f"{'Debit':>8} | {'Sell Slip':>10} | {'Buy Slip':>9}\n"
     )
     for front, back in zip(chains, chains[1:]):
         common = set(front["puts"]) & set(back["puts"])
-        strike = min(common, key=lambda item: abs(item - spot))
-        short, long = front["puts"][strike], back["puts"][strike]
-        debit = difference(long["lastPrice"], short["lastPrice"])
-        sell_slip = difference(short["lastPrice"], short["buyPrice1"])
-        buy_slip = difference(long["sellPrice1"], long["lastPrice"])
+        strike = min(common, key=lambda item: abs(item - spot), default=None) if chosen is None else chosen
+        # A chosen strike may not be listed in every expiry; that row shows dashes.
+        short, long = front["puts"].get(strike, {}), back["puts"].get(strike, {})
+        debit = difference(long.get("lastPrice"), short.get("lastPrice"))
+        sell_slip = difference(short.get("lastPrice"), short.get("buyPrice1"))
+        buy_slip = difference(long.get("sellPrice1"), long.get("lastPrice"))
         front_put = points(short.get("impliedVolatility"))
         back_put = points(long.get("impliedVolatility"))
         front_atm = atm(
@@ -128,9 +132,49 @@ def print_table(symbol, chains):
         )
 
 
+def ask(prompt):
+    try:
+        return input(prompt).strip().lower()
+    except EOFError:
+        print()
+        return "n"
+
+
+def ask_yes_no(prompt):
+    while True:
+        answer = ask(prompt)
+        if answer in ("y", "n"):
+            return answer == "y"
+        print("Please enter y or n.")
+
+
+def check_strikes(symbol, chains):
+    # A row needs both of its expiries, so only offer strikes that some adjacent pair shares.
+    available = set()
+    for front, back in zip(chains, chains[1:]):
+        available |= set(front["puts"]) & set(back["puts"])
+
+    while ask_yes_no(f"\nDo you want to check {symbol}? (y/n): "):
+        answer = ask(f"Enter {symbol} strike price: ")
+        try:
+            strike = float(answer)
+        except ValueError:
+            print(f"'{answer}' is not a number.")
+            continue
+        if strike not in available:
+            nearest = sorted(available, key=lambda item: abs(item - strike))[:4]
+            listed = ", ".join(f"{item:g}" for item in sorted(nearest))
+            print(f"No {symbol} table for strike {answer}. Nearest strikes: {listed}")
+            continue
+        print_table(symbol, chains, strike)
+
+
 with httpx.Client(headers=headers, timeout=20, follow_redirects=True, verify=ctx) as session:
     session.get("https://www.nseindia.in/option-chain")
     results = [(symbol, fetch_chains(session, symbol)) for symbol in SYMBOLS]
 
 for symbol, chains in results:
     print_table(symbol, chains)
+
+for symbol, chains in results:
+    check_strikes(symbol, chains)
