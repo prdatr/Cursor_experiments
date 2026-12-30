@@ -108,7 +108,7 @@ def print_table(symbol, chains, chosen=None):
     )
     for front, back in zip(chains, chains[1:]):
         common = set(front["puts"]) & set(back["puts"])
-        strike = min(common, key=lambda item: abs(item - spot)) if chosen is None else chosen
+        strike = min(common, key=lambda item: abs(item - spot), default=None) if chosen is None else chosen
         # A chosen strike may not be listed in every expiry; that row shows dashes.
         short, long = front["puts"].get(strike, {}), back["puts"].get(strike, {})
         debit = difference(long.get("lastPrice"), short.get("lastPrice"))
